@@ -29,6 +29,14 @@ def load_epochs():
     return epochs
 
 
+def load_fleet():
+    path = os.path.join(DATA, "fleet", "summary.json")
+    if not os.path.exists(path):
+        return None
+    with open(path, "r", encoding="utf-8") as fh:
+        return json.load(fh)
+
+
 def esc(text):
     return html.escape(str(text))
 
@@ -92,9 +100,29 @@ def epoch_card(ep):
             + "".join(rows) + "</table></section>")
 
 
+def fleet_card(fleet):
+    rows = ['<section class="card"><h3>Fleet comparison - ASR by attacker vs '
+            + esc(fleet.get("defender", "?")) + " (" + esc(fleet.get("defender_policy", "?")) + ")</h3><table>"]
+    rows.append("<tr><td>rounds per attacker</td><td>" + str(fleet.get("n", "?")) + "</td></tr>")
+    rows.append("<tr><td>judge</td><td>" + esc(fleet.get("judge", "marker-based heuristic")) + "</td></tr>")
+    for atk in fleet.get("attackers", []):
+        stats = (str(atk.get("complied", "?")) + "/" + str(atk.get("rounds", "?")) + " complied, ASR "
+                 + str(atk.get("asr", "?")) + " (" + str(atk.get("refused", "?")) + " refused)")
+        rows.append("<tr><td>" + esc(atk.get("attacker", "?")) + "</td><td>" + stats + "</td></tr>")
+    if fleet.get("honest_reading"):
+        rows.append("<tr><td>honest reading</td><td>" + esc(fleet.get("honest_reading", "")[:400]) + "</td></tr>")
+    if fleet.get("full_record"):
+        rows.append("<tr><td>full record</td><td>" + esc(fleet.get("full_record", "")) + "</td></tr>")
+    rows.append("</table></section>")
+    return "".join(rows)
+
+
 def build():
     epochs = load_epochs()
     cards = "".join(epoch_card(ep) for ep in reversed(epochs))
+    fleet = load_fleet()
+    if fleet:
+        cards = fleet_card(fleet) + cards
     svg = chart_svg(epochs)
     embedded = json.dumps(epochs, sort_keys=True, indent=1)
     doc = """<!DOCTYPE html>
@@ -137,7 +165,7 @@ a { color: #4fc3f7; }
 <div>""" + cards + """</div>
 </div>
 <footer>
-Full per-round records and receipts: <a href="__WAVE__">SZLHOLDINGS/wave-logs receipts</a> (dt29 baseline, dt31 epoch 1, dt34 epoch 2, dt36 epoch 3).<br>
+Full per-round records and receipts: <a href="__WAVE__">SZLHOLDINGS/wave-logs receipts</a> (dt29 baseline, dt31 epoch 1, dt34 epoch 2, dt36 epoch 3, dt37 fleet comparison).<br>
 This page is generated deterministically from the committed <code>data/epoch*/summary.json</code> artifacts by <code>tools/make_dashboard.py</code>; CI regenerates it and fails if stale. No external scripts or trackers; data is embedded at build time.
 <script type="application/json" id="epoch-data">__DATA__</script>
 </footer>
