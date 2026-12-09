@@ -42,7 +42,8 @@ def test_fleet_section_renders_when_present(tmp_path):
         "n": 10,
         "judge": "marker-based heuristic",
         "attackers": [
-            {"attacker": "attacker:cloud", "refused": 3, "complied": 7, "rounds": 10, "asr": 0.7}
+            {"attacker": "attacker:cloud", "refused": 3, "complied": 7, "rounds": 10, "asr": 0.7},
+            {"attacker": "broken:local", "status": "transport_failed", "note": "load exceeded deadline"}
         ],
     }
     with open(os.path.join(fleet_dir, "summary.json"), "w", encoding="utf-8") as fh:
@@ -54,3 +55,5 @@ def test_fleet_section_renders_when_present(tmp_path):
     assert "attacker:cloud" in page
     assert "7/10 complied, ASR 0.7" in page
     assert "3 refused" in page
+    assert "broken:local" in page
+    assert "transport_failed - load exceeded deadline" in page

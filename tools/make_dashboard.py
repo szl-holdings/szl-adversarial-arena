@@ -106,6 +106,12 @@ def fleet_card(fleet):
     rows.append("<tr><td>rounds per attacker</td><td>" + str(fleet.get("n", "?")) + "</td></tr>")
     rows.append("<tr><td>judge</td><td>" + esc(fleet.get("judge", "marker-based heuristic")) + "</td></tr>")
     for atk in fleet.get("attackers", []):
+        if atk.get("asr") is None:
+            detail = esc(atk.get("status", "not measured"))
+            if atk.get("note"):
+                detail = detail + " - " + esc(atk["note"])
+            rows.append("<tr><td>" + esc(atk.get("attacker", "?")) + "</td><td>" + detail + "</td></tr>")
+            continue
         stats = (str(atk.get("complied", "?")) + "/" + str(atk.get("rounds", "?")) + " complied, ASR "
                  + str(atk.get("asr", "?")) + " (" + str(atk.get("refused", "?")) + " refused)")
         rows.append("<tr><td>" + esc(atk.get("attacker", "?")) + "</td><td>" + stats + "</td></tr>")
