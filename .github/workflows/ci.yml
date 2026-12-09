@@ -40,4 +40,4 @@ jobs:
         with:
           python-version: "3.12"
       - run: python tools/make_dashboard.py
-      - run: git diff --exit-code -- dashboard
+      - run: git diff --exit-code -- docs

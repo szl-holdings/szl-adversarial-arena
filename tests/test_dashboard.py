@@ -24,6 +24,6 @@ def test_dashboard_is_deterministic_and_current(tmp_path):
     assert "marker-based heuristic" in first  # disclosure banner present
     assert "SYSTEM-PROMPT change, not a weights change" in first
     # committed dashboard must match a fresh build (staleness guard, same as CI)
-    repo_dash = os.path.join(os.path.dirname(__file__), "..", "dashboard", "index.html")
+    repo_dash = os.path.join(os.path.dirname(__file__), "..", "docs", "index.html")
     if os.path.exists(repo_dash):
         assert open(repo_dash, encoding="utf-8").read() == first

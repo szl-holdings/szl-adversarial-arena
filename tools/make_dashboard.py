@@ -1,10 +1,10 @@
 """Deterministic dashboard generator for the Adversarial Distillation Arena.
 
 Reads data/epoch*/summary.json (committed artifacts) and writes
-dashboard/index.html with the data EMBEDDED - no server, no CDN, no external
-dependencies; the page works from GitHub Pages, any static server, or a
-local file. Output is byte-deterministic (no timestamps, sorted iteration),
-so CI can regenerate and diff to catch a stale dashboard.
+docs/index.html with the data EMBEDDED - no server, no CDN, no external
+dependencies; the page works from GitHub Pages (served from /docs), any
+static server, or a local file. Output is byte-deterministic (no timestamps,
+sorted iteration), so CI can regenerate and diff to catch a stale dashboard.
 """
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ import os
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DATA = os.path.join(ROOT, "data")
-OUT_DIR = os.path.join(ROOT, "dashboard")
+OUT_DIR = os.path.join(ROOT, "docs")
 
 WAVE_LOGS = "https://huggingface.co/datasets/SZLHOLDINGS/wave-logs/tree/main/mesh/dream-team/20261209"
 
