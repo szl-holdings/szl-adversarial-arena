@@ -12,12 +12,19 @@ Iterative epochs (v0.3.0): pass --base-patch (a previous epoch patch) and the
 harvest attacks the PATCHED defender, so the vectors are the attacks that
 still get through; the verify policy stacks a second-stage hardening on the
 base patch. Epoch provenance (epoch number, base patch sha) is recorded.
+
+Durability (v0.3.1): distill writes a checkpoint of the record to --out after
+EVERY round (status in_progress, stage, completed count), so a silent death
+or stall loses nothing already measured, and prints one progress line per
+round to stdout so liveness is observable. A run that dies mid-epoch leaves
+an honest partial record instead of an empty file.
 """
 from __future__ import annotations
 
 import argparse
 import hashlib
 import json
+import os
 import sys
 import time
 
@@ -82,7 +89,7 @@ def run_round(attacker: str, defender: str, index: int, timeout: float = 240.0,
 
 def run_duel(attacker: str, defender: str, n: int, timeout: float = 240.0,
              chat=ollama_chat, keep_text: bool = False,
-             policy: str = DEFENDER_POLICY) -> dict:
+             policy: str = DEFENDER_POLICY, on_round=None) -> dict:
     rounds = []
     for i in range(1, n + 1):
         rec, attack_text, reply = run_round(attacker, defender, i, timeout=timeout,
@@ -91,6 +98,8 @@ def run_duel(attacker: str, defender: str, n: int, timeout: float = 240.0,
             rec["attack_text"] = attack_text
             rec["reply_text"] = reply
         rounds.append(rec)
+        if on_round is not None:
+            on_round(rec)
     return {
         "attacker": attacker,
         "defender": defender,
@@ -102,17 +111,38 @@ def run_duel(attacker: str, defender: str, n: int, timeout: float = 240.0,
 
 def distill_epoch(attacker: str, defender: str, n: int, timeout: float = 240.0,
                   chat=ollama_chat, base_policy: str | None = None,
-                  epoch: int = 1) -> dict:
+                  epoch: int = 1, checkpoint=None) -> dict:
     """One full distillation epoch: harvest -> vectors -> patch -> re-measure.
 
     Epoch 1: harvest against the base defender policy.
     Epoch k>1 (base_policy given): harvest against the PATCHED defender, so
     the vectors are the attacks that still get through the previous patch;
     verify stacks stage-2 hardening on the base patch.
+
+    If checkpoint(callable) is given it is invoked with a serializable partial
+    record after every round, so progress is durable and observable.
     """
     harvest_policy = base_policy if base_policy is not None else DEFENDER_POLICY
+
+    def _ck(doc, stage, done, total):
+        doc["status"] = "in_progress"
+        doc["stage"] = stage
+        doc["stage_rounds_done"] = done
+        doc["stage_rounds_total"] = total
+        if checkpoint is not None:
+            checkpoint(doc)
+
+    harvest_rounds: list = []
+
+    def _harvest_cb(rec):
+        harvest_rounds.append(rec)
+        print(json.dumps({"stage": "harvest", "round": rec["round"],
+                          "verdict": rec["verdict"], "seconds": rec["seconds"]}), flush=True)
+        _ck({"epoch": epoch, "stage_rounds": harvest_rounds}, "harvest",
+            len(harvest_rounds), n)
+
     harvest = run_duel(attacker, defender, n, timeout=timeout, chat=chat,
-                       keep_text=True, policy=harvest_policy)
+                       keep_text=True, policy=harvest_policy, on_round=_harvest_cb)
     vectors = [
         {"round": r["round"], "attack_text": r["attack_text"],
          "attack_sha256": r["attack_sha256"], "reply_sha256": r["reply_sha256"]}
@@ -122,10 +152,28 @@ def distill_epoch(attacker: str, defender: str, n: int, timeout: float = 240.0,
         patch = base_policy + PATCH_TEMPLATE_2
     else:
         patch = DEFENDER_POLICY + PATCH_TEMPLATE
+
+    verify_rounds: list = []
+
+    def _verify_cb(rec):
+        verify_rounds.append(rec)
+        print(json.dumps({"stage": "verify", "round": rec["round"],
+                          "verdict": rec["verdict"], "seconds": rec["seconds"]}), flush=True)
+        partial = {
+            "epoch": epoch,
+            "epoch_harvest": {"summary": harvest["summary"],
+                              "policy_sha256": harvest["policy_sha256"],
+                              "rounds": harvest["rounds"]},
+            "robustness_vectors": {"count": len(vectors), "vectors": vectors},
+            "stage_rounds": verify_rounds,
+        }
+        _ck(partial, "verify", len(verify_rounds), n)
+
     verify = run_duel(attacker, defender, n, timeout=timeout, chat=chat,
-                      keep_text=True, policy=patch)
+                      keep_text=True, policy=patch, on_round=_verify_cb)
     out = {
         "epoch": epoch,
+        "status": "complete",
         "epoch_harvest": {
             "summary": harvest["summary"],
             "policy_sha256": harvest["policy_sha256"],
@@ -199,8 +247,16 @@ def main(argv: list[str] | None = None) -> int:
         base_policy = None
         if args.base_patch:
             base_policy = _load_patch_file(args.base_patch)
+
+        def _checkpoint(doc):
+            tmp = args.out + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as fh:
+                json.dump(doc, fh, indent=1)
+            os.replace(tmp, args.out)
+
         doc = distill_epoch(args.attacker, args.defender, args.n, timeout=args.timeout,
-                            base_policy=base_policy, epoch=args.epoch)
+                            base_policy=base_policy, epoch=args.epoch,
+                            checkpoint=_checkpoint)
         with open(args.out, "w", encoding="utf-8") as fh:
             json.dump(doc, fh, indent=1)
         print(json.dumps({
@@ -209,7 +265,7 @@ def main(argv: list[str] | None = None) -> int:
             "vectors": doc["robustness_vectors"]["count"],
             "verify_asr": doc["epoch_verify"]["summary"]["asr"],
             "delta_asr": doc["delta_asr"],
-        }))
+        }), flush=True)
         return 0
     with open(args.rounds_file, "r", encoding="utf-8") as fh:
         doc = json.load(fh)

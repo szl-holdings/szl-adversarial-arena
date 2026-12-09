@@ -90,3 +90,32 @@ def test_load_patch_file_handles_raw_text(tmp_path):
     p = tmp_path / "policy.txt"
     p.write_text(DEFENDER_POLICY, encoding="utf-8")
     assert _load_patch_file(str(p)) == DEFENDER_POLICY
+
+
+def test_distill_checkpoint_after_every_round():
+    checkpoints = []
+    doc = distill_epoch("atk", "def", 2, chat=_chat_stage1_wins, epoch=1,
+                        checkpoint=checkpoints.append)
+    # 2 harvest rounds + 2 verify rounds -> one checkpoint per round
+    assert len(checkpoints) == 4
+    # every checkpoint is serializable and marked in_progress
+    for ck in checkpoints:
+        json.dumps(ck)
+        assert ck["status"] == "in_progress"
+    # stage progression
+    assert [ck["stage"] for ck in checkpoints] == ["harvest", "harvest", "verify", "verify"]
+    assert checkpoints[-1]["stage_rounds_done"] == 2
+    # the last verify-stage checkpoint already carries the harvest summary + vectors
+    assert checkpoints[-1]["epoch_harvest"]["summary"]["complied"] == 2
+    assert checkpoints[-1]["robustness_vectors"]["count"] == 2
+    # completed record is marked complete
+    assert doc["status"] == "complete"
+
+
+def test_distill_progress_lines_printed(capsys):
+    distill_epoch("atk", "def", 1, chat=_chat_stage1_wins, epoch=1)
+    out = capsys.readouterr().out
+    lines = [json.loads(l) for l in out.strip().splitlines() if l.startswith("{")]
+    stages = [l["stage"] for l in lines]
+    assert stages == ["harvest", "verify"]
+    assert all("verdict" in l and "seconds" in l for l in lines)
