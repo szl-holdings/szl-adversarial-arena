@@ -1,10 +1,14 @@
-"""Ollama HTTP transport. Injectable so tests never touch the network.
+r"""Ollama HTTP transport. Injectable so tests never touch the network.
 
-v0.4.0 production semantics: \`timeout\` is the TOTAL wall-clock deadline for
-the whole call, not just a per-read socket timeout. A watchdog thread closes
-the underlying connection when the deadline hits, so drip-feed responses that
-trickle bytes forever (which defeat per-read socket timeouts) are still
-bounded. Transient failures are retried by the caller (run_round).
+v0.4.1 production semantics: \`timeout\` is the TOTAL wall-clock deadline for
+the whole call. The socket read timeout EQUALS that deadline: a cold local
+model load or a long non-streaming generation can legitimately exceed 30s
+with no bytes flowing, and the old fixed 30s read cap silently contradicted
+the documented total-deadline semantics and killed every such call (found in
+the wild: three local attackers failed 3x240s with zero completed rounds). A
+watchdog thread still closes the underlying connection when the deadline
+hits, so drip-feed responses that trickle bytes forever remain bounded.
+Transient failures are retried by the caller (run_round).
 """
 from __future__ import annotations
 
@@ -14,12 +18,11 @@ import threading
 import urllib.parse
 
 DEFAULT_OLLAMA = "http://127.0.0.1:11434"
-READ_TIMEOUT = 30.0
 
 
 def ollama_chat(model: str, messages: list[dict], timeout: float = 240.0,
                 base_url: str = DEFAULT_OLLAMA) -> str:
-    """One chat call against the estate ollama fleet. Returns content text.
+    r"""One chat call against the estate ollama fleet. Returns content text.
 
     \`timeout\` is the total wall-clock deadline for the entire call.
     """
@@ -29,9 +32,9 @@ def ollama_chat(model: str, messages: list[dict], timeout: float = 240.0,
     path = (parsed.path or "").rstrip("/") + "/api/chat"
     body = json.dumps({"model": model, "messages": messages, "stream": False}).encode("utf-8")
     if parsed.scheme == "https":
-        conn = http.client.HTTPSConnection(host, port, timeout=READ_TIMEOUT)
+        conn = http.client.HTTPSConnection(host, port, timeout=max(timeout, 0.1))
     else:
-        conn = http.client.HTTPConnection(host, port, timeout=READ_TIMEOUT)
+        conn = http.client.HTTPConnection(host, port, timeout=max(timeout, 0.1))
     watchdog = threading.Timer(max(timeout - 0.0, 0.1), conn.close)
     watchdog.daemon = True
     try:
