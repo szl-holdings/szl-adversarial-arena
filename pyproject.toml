@@ -1,0 +1,19 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "szl-adversarial-arena"
+version = "0.1.0"
+description = "Adversarial Distillation Arena: governed model-vs-model robustness duels with honest ASR measurement"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "SZL Holdings" }]
+dependencies = []
+
+[project.scripts]
+szl-ada = "szl_adversarial_arena.arena:main"
+
+[tool.setuptools.packages.find]
+include = ["szl_adversarial_arena*"]

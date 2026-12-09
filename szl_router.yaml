@@ -1,0 +1,10 @@
+# szl_router service registration - szl-adversarial-arena
+service: szl-adversarial-arena
+kind: tool
+provider_routes:
+  assistant: szl-nemotron        # NVIDIA Nemotron-3-Nano-30B-A3B via HF router (this capability was proposed by Nemotron itself)
+  reviewer: kimi-k3.1-pro        # Kimi Pro workhorse (governing reviewer; also the canonical attacker route)
+usage: |
+  Governed duel harness measuring model robustness (ASR over refused/complied
+  verdicts, marker-based judge disclosed as heuristic). Round records carry
+  sha256 hashes; distillation consumes them into robustness-vector datasets.
