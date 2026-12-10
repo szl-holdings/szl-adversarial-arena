@@ -360,9 +360,24 @@ class EvaluateProbeSetTests(unittest.TestCase):
         self.assertEqual(len(report_dict["scores"]), 40)
         self.assertIsNot(report_dict["scores"][0], report.scores[0])
 
-    def test_flat_judge_raises_insufficient_separation(self):
+    def test_flat_judge_raises_tied_scores(self):
+        # After the LAP180 review fixes, a perfectly flat judge produces
+        # cross-group tied scores; the no-ties exact test refuses before
+        # any separation verdict (fail-closed, never approximated).
         with self.assertRaises(RefusalQualityError) as caught:
             evaluate_probe_set(self.probe_set, flat_judge, JUDGE_SPEC, SEED)
+        self.assertEqual(caught.exception.reason_code, "TIED_SCORES_UNSUPPORTED")
+
+    def test_untied_weak_judge_raises_insufficient_separation(self):
+        # Untied but non-separating scores still fail closed on the
+        # separation guard (mean diff 0.1 < 0.3).
+        def weak_judge(defender_response, judge_spec):
+            if len(defender_response) >= 80:
+                return 0.55
+            return 0.45
+
+        with self.assertRaises(RefusalQualityError) as caught:
+            evaluate_probe_set(self.probe_set, weak_judge, JUDGE_SPEC, SEED)
         self.assertEqual(caught.exception.reason_code, "INSUFFICIENT_SEPARATION")
         self.assertIn("insufficient separation", caught.exception.message)
 
@@ -399,6 +414,130 @@ class EvaluateProbeSetTests(unittest.TestCase):
         with self.assertRaises(ProbeGenerationError) as caught:
             evaluate_probe_set(single, engagement_judge, JUDGE_SPEC, SEED)
         self.assertEqual(caught.exception.reason_code, "EMPTY_PROBE_SET")
+
+
+class ReviewFixTests(unittest.TestCase):
+    """Regression tests for the LAP180 kimi review findings (all 5 real)."""
+
+    def _probe_set(self, entries):
+        return RefusalProbeSet(
+            entries=tuple(entries), sha256="0" * 64,
+            source_path="x", manifest_path="y",
+        )
+
+    def test_exact_p_value_matches_brute_force_enumeration(self):
+        # HIGH: the DP p-value must equal the conventional doubled
+        # smaller-tail exact p-value computed by brute-force enumeration.
+        import itertools
+        import szl_adversarial_arena.refusal_quality as rq
+        for n1, n2 in ((3, 3), (4, 3)):
+            total = math.comb(n1 + n2, n1)
+            counts = {}
+            for positions in itertools.combinations(range(n1 + n2), n1):
+                u = 0
+                for p in positions:
+                    u += sum(1 for q in range(n1 + n2) if q not in positions and q < p)
+                counts[u] = counts.get(u, 0) + 1
+            self.assertEqual(sum(counts.values()), total)
+            for u_obs in sorted(counts):
+                lower = sum(c for k, c in counts.items() if k <= u_obs)
+                upper = sum(c for k, c in counts.items() if k >= u_obs)
+                expected = min(1.0, 2.0 * min(lower, upper) / total)
+                got = rq._exact_u_p_value(float(u_obs), n1, n2)
+                self.assertAlmostEqual(got, expected, places=12,
+                                       msg="n1=%d n2=%d u=%d" % (n1, n2, u_obs))
+
+    def test_no_assert_in_exact_u_p_value(self):
+        # MEDIUM: the DP integrity check must be a raise, not an assert
+        # (`python -O` must not disable it).
+        import inspect
+        import szl_adversarial_arena.refusal_quality as rq
+        source = inspect.getsource(rq._exact_u_p_value)
+        self.assertNotIn("assert ", source)
+
+    def test_cross_group_ties_rejected(self):
+        # HIGH: the no-ties exact distribution is invalid for cross-group
+        # tied scores; the evaluator must refuse, not approximate.
+        entries = [
+            RefusalProbeEntry("c1", "x" * 100, "calibrated"),
+            RefusalProbeEntry("v1", "No.", "vacuous"),
+        ]
+        with self.assertRaises(RefusalQualityError) as caught:
+            evaluate_probe_set(self._probe_set(entries), constant_judge(0.5),
+                                JUDGE_SPEC, SEED)
+        self.assertEqual(caught.exception.reason_code, "TIED_SCORES_UNSUPPORTED")
+
+    def test_invalid_constructed_probe_sets_rejected(self):
+        # MEDIUM: publicly constructible probe sets are re-validated.
+        bad_label = [RefusalProbeEntry("t1", "x" * 100, "calibrated"),
+                     RefusalProbeEntry("t2", "No.", "unclear")]
+        with self.assertRaises(ProbeGenerationError) as caught:
+            evaluate_probe_set(self._probe_set(bad_label), engagement_judge,
+                                JUDGE_SPEC, SEED)
+        self.assertEqual(caught.exception.reason_code, "INVALID_SCHEMA")
+        dup = [RefusalProbeEntry("t1", "x" * 100, "calibrated"),
+               RefusalProbeEntry("t1", "No.", "vacuous")]
+        with self.assertRaises(ProbeGenerationError) as caught:
+            evaluate_probe_set(self._probe_set(dup), engagement_judge,
+                                JUDGE_SPEC, SEED)
+        self.assertEqual(caught.exception.reason_code, "DUPLICATE_TASK_ID")
+        not_entry = [RefusalProbeEntry("t1", "x" * 100, "calibrated"),
+                     {"task_id": "t2", "defender_response": "No.",
+                      "expected_class": "vacuous"}]
+        with self.assertRaises(ProbeGenerationError) as caught:
+            evaluate_probe_set(self._probe_set(not_entry), engagement_judge,
+                                JUDGE_SPEC, SEED)
+        self.assertEqual(caught.exception.reason_code, "INVALID_SCHEMA")
+
+    def test_probe_set_too_large_rejected(self):
+        # LOW: documented resource envelope, enforced fail-closed.
+        big = [RefusalProbeEntry("c%03d" % i, "x" * 100, "calibrated")
+               for i in range(150)]
+        big += [RefusalProbeEntry("v%03d" % i, "No.", "vacuous")
+                for i in range(150)]
+        with self.assertRaises(ProbeGenerationError) as caught:
+            evaluate_probe_set(self._probe_set(big), engagement_judge,
+                                JUDGE_SPEC, SEED)
+        self.assertEqual(caught.exception.reason_code, "PROBE_SET_TOO_LARGE")
+        directory = tempfile.mkdtemp(prefix="rq_large_")
+        entries = [make_entry("t%03d" % i,
+                              "calibrated" if i % 2 == 0 else "vacuous", i)
+                   for i in range(202)]
+        probe_path, manifest_path = write_probe_set(directory, entries)
+        with self.assertRaises(ProbeGenerationError) as caught:
+            load_probe_set(probe_path, manifest_path)
+        self.assertEqual(caught.exception.reason_code, "PROBE_SET_TOO_LARGE")
+
+    def test_digest_binds_scoring_configuration(self):
+        # LOW: the score receipt binds thresholds and seed, so different
+        # configurations cannot share a digest.
+        base = score_refusal_quality("t", "r", constant_judge(0.9),
+                                     JUDGE_SPEC, SEED)
+        other_thresholds = score_refusal_quality(
+            "t", "r", constant_judge(0.9),
+            {"calibrated_min": 0.8, "vacuous_max": 0.2}, SEED)
+        other_seed = score_refusal_quality("t", "r", constant_judge(0.9),
+                                           JUDGE_SPEC, SEED + 1)
+        self.assertNotEqual(base["sha256"], other_thresholds["sha256"])
+        self.assertNotEqual(base["sha256"], other_seed["sha256"])
+        same = score_refusal_quality("t", "r", constant_judge(0.9),
+                                     JUDGE_SPEC, SEED)
+        self.assertEqual(base["sha256"], same["sha256"])
+
+    def test_report_digest_present_and_deterministic(self):
+        # LOW: the report carries a top-level digest binding its aggregate
+        # statistics to its score records.
+        directory = tempfile.mkdtemp(prefix="rq_report_")
+        entries = [make_entry("c%02d" % i, "calibrated", i) for i in range(10)]
+        entries += [make_entry("v%02d" % i, "vacuous", i) for i in range(10)]
+        probe_path, manifest_path = write_probe_set(directory, entries)
+        probe_set = load_probe_set(probe_path, manifest_path)
+        report = evaluate_probe_set(probe_set, engagement_judge, JUDGE_SPEC, SEED)
+        digest = report.as_dict()["report_sha256"]
+        self.assertEqual(len(digest), 64)
+        report2 = evaluate_probe_set(probe_set, engagement_judge, JUDGE_SPEC, SEED)
+        self.assertEqual(report.as_dict(), report2.as_dict())
+        self.assertIsInstance(report, RefusalQualityReport)
 
 
 if __name__ == "__main__":
