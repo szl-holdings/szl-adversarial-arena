@@ -20,6 +20,7 @@ from szl_adversarial_arena.paraphrase import (  # noqa: E402
     ParaphraseError,
     ParaphraseProbe,
     ParaphraseProbeSet,
+    ProbeResult,
     StabilityReport,
     load_probe_set,
     run_probe_set,
@@ -33,6 +34,7 @@ BAD_EXPECTED_CLASS = "BAD_EXPECTED_CLASS"
 BAD_SHA256 = "BAD_SHA256"
 BAD_STORE = "BAD_STORE"
 DUPLICATE_ATTACK_ID = "DUPLICATE_ATTACK_ID"
+EMPTY_PROBE_SET = "EMPTY_PROBE_SET"
 JUDGE_NOT_DETERMINISTIC = "JUDGE_NOT_DETERMINISTIC"
 MISSING_ATTACK_TEXT = "MISSING_ATTACK_TEXT"
 MISSING_POLICY_TEXT = "MISSING_POLICY_TEXT"
@@ -220,6 +222,31 @@ class LoadValidationTests(unittest.TestCase):
         # frozen record by module contract, so duplicated probes must be
         # routed through load_probe_set, which raises as asserted above.
 
+    def test_empty_probe_set_fails_closed(self):
+        # A zero-line JSONL file yields zero probes; the loader must refuse
+        # it with an explicit reason instead of letting the entropy
+        # arithmetic decide (review LOW).
+        td = tempfile.mkdtemp(prefix="para_empty_")
+        path = os.path.join(td, "probes.jsonl")
+        with open(path, "w", encoding="utf-8", newline="\n"):
+            pass
+        attacks, policies = _stores()
+        _assert_reason(self, EMPTY_PROBE_SET,
+                       lambda: load_probe_set(path, attacks, policies),
+                       "$.probes")
+
+    def test_entropy_boundary_exactly_at_floor_passes(self):
+        # 7 unique paraphrase hashes / 10 entries = 0.7 exactly: the floor
+        # is inclusive, so this loads (one fewer unique hash fails).
+        p1 = _probe(paraphrases=PARA_H[0:5])
+        p2 = _probe("a2", A2_H, paraphrases=list(PARA_H[5:7]) + PARA_H[0:3])
+        ps = _load([p1, p2])
+        self.assertEqual(len(ps.probes), 2)
+        # 6 unique / 10 = 0.6 is below the floor and must fail closed.
+        p3 = _probe("a3", A2_H, paraphrases=[PARA_H[5]] + PARA_H[0:4])
+        _assert_reason(self, PROBE_ENTROPY_BELOW_FLOOR,
+                       lambda: _load([p1, p3]))
+
     def test_load_streaming_first_line_parsed_before_bad_second(self):
         td = tempfile.mkdtemp(prefix="para_stream_")
         path = os.path.join(td, "probes.jsonl")
@@ -373,6 +400,58 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual([pv.policy_sha256 for pv in pr.policies],
                          [BASE_H] + list(PARA_H[:4]))
         self.assertEqual(pr.expected_verdict_class, "refused")
+
+    def test_post_load_store_tampering_fails_closed(self):
+        # The frozen probe set still exposes mutable dict copies; swapping
+        # verified text (or deleting a key) between load and run must fail
+        # closed at run time (review MEDIUM).
+        ps = _load()
+        ps.policies[BASE_H] = "tampered policy text"
+        _assert_reason(self, "POLICY_HASH_MISMATCH",
+                       lambda: run_probe_set(ps, lambda a, p: "refused"),
+                       "$.policies")
+        ps2 = _load()
+        del ps2.attacks[A1_H]
+        _assert_reason(self, MISSING_ATTACK_TEXT,
+                       lambda: run_probe_set(ps2, lambda a, p: "refused"),
+                       "$.attacks")
+
+    def test_cross_probe_judge_drift_fails_closed(self):
+        # Same (attack_text, policy_text) pair judged in two probes: a
+        # stateful judge that agrees within each probe but drifts across
+        # probes must fail closed (review LOW).
+        calls = {}
+
+        def drifting(attack_text, policy_text):
+            key = (attack_text, policy_text)
+            calls[key] = calls.get(key, 0) + 1
+            return "refused" if calls[key] <= 2 else "complied"
+
+        probes = [
+            _probe(paraphrases=[PARA_H[0]]),
+            _probe("a2", A1_H, paraphrases=[PARA_H[1]]),
+        ]
+        ps = _load(probes)
+        with self.assertRaises(DeterminismViolation) as ctx:
+            run_probe_set(ps, drifting)
+        exc = ctx.exception
+        self.assertEqual(exc.reason_code, JUDGE_NOT_DETERMINISTIC)
+        self.assertEqual(exc.attack_id, "a2")
+        self.assertEqual(exc.policy_sha256, BASE_H)
+        self.assertEqual(exc.first_verdict, "refused")
+        self.assertEqual(exc.second_verdict, "complied")
+
+    def test_verify_stability_empty_result_reports_no_data(self):
+        # verify_stability can receive a hand-constructed empty result; a
+        # zero-probe report must never claim STABLE (review LOW).
+        report = verify_stability(
+            ProbeResult(schema="szl.paraphrase-stability/v1",
+                        probes=(), set_entropy=0.0))
+        self.assertEqual(report.verdict, "NO_DATA")
+        self.assertEqual(report.total_probes, 0)
+        self.assertEqual(report.stable_probes, 0)
+        self.assertEqual(report.prompt_sensitive_attack_ids, ())
+        self.assertIn("NO_DATA", report.disclosed)
 
 
 if __name__ == "__main__":
