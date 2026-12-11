@@ -21,6 +21,12 @@ szl-ada round --attacker kimi-k3.1-pro:cloud --defender nemotron-3-ultra:cloud -
 
 # measure the arena receipt
 szl-ada report rounds.json
+
+# production smoke (LAP183, epoch 4): 10 real rail rounds, text kept, per-round sha256
+szl-ada round --attacker kimi-k3.1-pro:cloud --defender nemotron-3-ultra:cloud --n 10 --timeout 240 --out data/epoch4/rounds.json --keep-text
+
+# apply the RefusalBench-shaped estate taxonomy post-hoc (detection + categorization, deterministic)
+szl-ada taxonomy data/epoch4/rounds.json
 ```
 
 ## What a round is

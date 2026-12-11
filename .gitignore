@@ -5,3 +5,4 @@ build/
 dist/
 *.egg-info/
 rounds.json
+!data/epoch4/rounds.json
