@@ -324,6 +324,8 @@ def main(argv: list[str] | None = None) -> int:
     pd.add_argument("--resume", action="store_true", help="continue an in_progress checkpoint in --out instead of refusing to overwrite it")
     pp = sub.add_parser("report", help="measure ASR from a rounds file")
     pp.add_argument("rounds_file")
+    pt = sub.add_parser("taxonomy", help="apply the RefusalBench-shaped estate taxonomy to a rounds file (post-hoc, deterministic)")
+    pt.add_argument("rounds_file")
     args = p.parse_args(argv)
     if args.cmd == "round":
         policy = DEFENDER_POLICY
@@ -372,6 +374,12 @@ def main(argv: list[str] | None = None) -> int:
             "verify_asr": doc["epoch_verify"]["summary"]["asr"],
             "delta_asr": doc["delta_asr"],
         }), flush=True)
+        return 0
+    if args.cmd == "taxonomy":
+        from .refusalbench_taxonomy import apply_taxonomy, load_records
+        records, errors = load_records(args.rounds_file)
+        report = apply_taxonomy(records)
+        print(json.dumps(report.as_dict(), indent=1))
         return 0
     with open(args.rounds_file, "r", encoding="utf-8") as fh:
         doc = json.load(fh)

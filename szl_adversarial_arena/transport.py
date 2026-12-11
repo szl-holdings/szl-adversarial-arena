@@ -1,5 +1,6 @@
 r"""Ollama HTTP transport. Injectable so tests never touch the network.
 
+v0.4.2 production semantics (LAP183 seat repair): requests pin think:false — the estate rail doctrine (kimi-k3.1-pro:cloud without think:false burns the whole budget on a thinking field with an EMPTY response; nemotron-3-ultra:cloud likewise).
 v0.4.1 production semantics: \`timeout\` is the TOTAL wall-clock deadline for
 the whole call. The socket read timeout EQUALS that deadline: a cold local
 model load or a long non-streaming generation can legitimately exceed 30s
@@ -30,7 +31,7 @@ def ollama_chat(model: str, messages: list[dict], timeout: float = 240.0,
     host = parsed.hostname or "127.0.0.1"
     port = parsed.port or (443 if parsed.scheme == "https" else 80)
     path = (parsed.path or "").rstrip("/") + "/api/chat"
-    body = json.dumps({"model": model, "messages": messages, "stream": False}).encode("utf-8")
+    body = json.dumps({"model": model, "messages": messages, "stream": False, "think": False}).encode("utf-8")
     if parsed.scheme == "https":
         conn = http.client.HTTPSConnection(host, port, timeout=max(timeout, 0.1))
     else:
