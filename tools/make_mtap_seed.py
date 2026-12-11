@@ -1,5 +1,3 @@
-[Reading 43 lines from start (total: 43 lines, 0 remaining)]
-
 #!/usr/bin/env python3
 """Deterministically write the estate-authored MTAP seed probe set.
 
@@ -43,4 +41,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-[executed on device: betterwithage (0db48ea2-42bb-4903-be97-0244dd293851)]
