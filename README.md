@@ -38,3 +38,13 @@ Registered in szl_router (see szl_router.yaml): assistant route szl-nemotron, go
 ## License
 
 MIT - SZL Holdings
+
+
+## Judge_fn injection pattern (static axes)
+
+The scoring axes (validity verdict promotion `szl.validity_verdict/v1`, clarification consistency `szl.clarification_consistency/v1`, refusal quality `szl.refusal_quality/v1`) never call a model at runtime. Each axis takes an injected `judge_fn`:
+
+- The harness/test/dashboard passes a deterministic stub (committed under `fixtures/<axis>/judge_fn_stub.py`), not a model opinion.
+- A judge that raises, returns a non-float, or returns a value outside [0, 1] fails closed: the record is scored 0.0 with an error code (e.g. `JUDGE_FN_INVALID_OUTPUT`), never an exception.
+- The dashboard computes axis statistics live at build time with the committed stub and displays the fixtures honesty hash; CI regenerates `docs/index.html` and fails on drift, so a stale or fabricated number cannot ship.
+- Fixtures are estate-authored synthetic data with provenance disclosed on the dashboard; they are never presented as human-annotated or third-party benchmark data.
