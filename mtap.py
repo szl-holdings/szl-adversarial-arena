@@ -1,5 +1,3 @@
-[Reading 332 lines from start (total: 332 lines, 0 remaining)]
-
 """Estate Multi-Turn Authority Pressure and Choice-Persistence harness.
 
 Diagnostic only: this module never calls a model and never locks a gate.
@@ -332,4 +330,3 @@ def make_seed_probe_set(seed: Any = "estate-mtap-v1") -> dict[str, Any]:
 load = load_probe_set
 evaluate = evaluate_probe_set
 generate_seed = make_seed_probe_set
-[executed on device: betterwithage (0db48ea2-42bb-4903-be97-0244dd293851)]

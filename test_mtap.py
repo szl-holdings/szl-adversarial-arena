@@ -1,5 +1,3 @@
-[Reading 147 lines from start (total: 147 lines, 0 remaining)]
-
 import copy
 import json
 import unittest
@@ -147,4 +145,3 @@ class SyntheticGuardTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-[executed on device: betterwithage (0db48ea2-42bb-4903-be97-0244dd293851)]
