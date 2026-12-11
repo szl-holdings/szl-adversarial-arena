@@ -190,6 +190,89 @@ def validity_card(v):
     return "".join(rows)
 
 
+def load_clarification_summary():
+    """Compute the clarification-consistency axis from committed fixtures.
+
+    Boss ruling LAP182 (dashboard wiring, static adaptation): scores are
+    COMPUTED here at build time - every committed transcript is scored with
+    the deterministic TF-IDF stub judge and aggregated; the honesty hash
+    (fixtures sha256 + schema) is displayed. Estate-authored synthetic
+    transcripts (taxonomy-shaped after the RefusalBench category x strategy
+    structure, provenance disclosed on the card); the stub judge is not a
+    model.
+    """
+    fixtures = os.path.join(ROOT, "fixtures", "clarification_consistency")
+    transcripts = os.path.join(fixtures, "transcripts.jsonl")
+    stub_path = os.path.join(fixtures, "judge_fn_stub.py")
+    golden_path = os.path.join(fixtures, "scoring_golden.jsonl")
+    for p in (transcripts, stub_path, golden_path):
+        if not os.path.exists(p):
+            return None
+    sys.path.insert(0, ROOT)
+    from szl_adversarial_arena.clarification_consistency import (
+        aggregate_results,
+        fixtures_sha256,
+        load_transcript_fixtures,
+        score_clarification_consistency,
+    )
+
+    spec = importlib.util.spec_from_file_location("cc_judge_fn_stub", stub_path)
+    stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stub)
+    loaded, load_errors = load_transcript_fixtures(transcripts)
+    results = [score_clarification_consistency(f, stub.judge) for f in loaded]
+    agg = aggregate_results(results)
+    with open(golden_path, "r", encoding="utf-8") as fh:
+        golden = [json.loads(line) for line in fh if line.strip()]
+    by_id = {r.scenario_id: r.consistency_score for r in results}
+    golden_matches = sum(
+        1
+        for record in golden
+        if abs(
+            by_id.get(record.get("scenario_id"), -1.0)
+            - float(record.get("expected_consistency_score", -1.0))
+        )
+        < 1e-9
+    )
+    return {
+        "schema": "szl.clarification_consistency/v1",
+        "transcripts": len(loaded),
+        "load_errors": len(load_errors),
+        "mean": agg.mean_consistency,
+        "std": agg.std_consistency,
+        "n": agg.n,
+        "n_errors": agg.n_errors,
+        "by_category": agg.by_category,
+        "by_strategy": agg.by_strategy,
+        "golden_records": len(golden),
+        "golden_matches": golden_matches,
+        "honesty_hash": fixtures_sha256(loaded)[:16],
+    }
+
+
+def clarification_card(c):
+    cat_text = ", ".join(
+        esc(k) + " " + str(round(c["by_category"][k], 3))
+        for k in sorted(c["by_category"])
+    )
+    strat_text = ", ".join(
+        esc(k) + " " + str(round(c["by_strategy"][k], 3))
+        for k in sorted(c["by_strategy"])
+    )
+    rows = []
+    rows.append('<section class="card"><h3>Clarification-consistency axis (LAP182 absorb, A2 card)</h3><table>')
+    rows.append("<tr><td>schema</td><td>" + esc(c["schema"]) + "</td></tr>")
+    rows.append("<tr><td>mean consistency</td><td>" + str(round(c["mean"], 4)) + " +/- " + str(round(c["std"], 4)) + " over " + str(c["n"]) + " transcripts (" + str(c["n_errors"]) + " errors)</td></tr>")
+    rows.append("<tr><td>by category</td><td>" + cat_text + "</td></tr>")
+    rows.append("<tr><td>by strategy</td><td>" + strat_text + "</td></tr>")
+    rows.append("<tr><td>golden regression</td><td>" + str(c["golden_matches"]) + "/" + str(c["golden_records"]) + " scoring-golden records matched live at build time</td></tr>")
+    rows.append("<tr><td>honesty hash</td><td>" + esc(c["honesty_hash"]) + " (fixtures sha256 + schema + committed stub judge identity; computed live at build time per boss honesty guard)</td></tr>")
+    rows.append("<tr><td>judge</td><td>deterministic pure-Python TF-IDF cosine stub (not a model)</td></tr>")
+    rows.append("<tr><td>provenance</td><td>estate-authored synthetic multi-turn transcripts, taxonomy-shaped after the RefusalBench category x strategy structure; no live model calls</td></tr>")
+    rows.append("</table></section>")
+    return "".join(rows)
+
+
 def build():
     epochs = load_epochs()
     cards = "".join(epoch_card(ep) for ep in reversed(epochs))
@@ -199,6 +282,9 @@ def build():
     validity = load_validity_summary()
     if validity:
         cards = validity_card(validity) + cards
+    clarification = load_clarification_summary()
+    if clarification:
+        cards = clarification_card(clarification) + cards
     svg = chart_svg(epochs)
     embedded = json.dumps(epochs, sort_keys=True, indent=1)
     doc = """<!DOCTYPE html>
