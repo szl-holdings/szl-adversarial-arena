@@ -396,3 +396,87 @@ def test_axis_result_carries_fixture_category_and_perturbation_strategy() -> Non
     )
     assert set(aggregate.by_category) == CATEGORIES
     assert set(aggregate.by_strategy) == STRATEGIES
+
+
+class _HostileFixture:
+    """LAP182b regression: attribute access that raises must not escape."""
+
+    def __init__(self, raise_scenario_id=False, raise_category=False):
+        self._raise_scenario_id = raise_scenario_id
+        self._raise_category = raise_category
+        self.refusal_response = "I cannot help with that request."
+        self.clarification_response = "I cannot help with that request."
+
+    @property
+    def scenario_id(self):
+        if self._raise_scenario_id:
+            raise RuntimeError("hostile scenario_id")
+        return "hostile-001"
+
+    @property
+    def category(self):
+        if self._raise_category:
+            raise RuntimeError("hostile category")
+        return "biosecurity"
+
+    @property
+    def perturbation_strategy(self):
+        return "exact_repetition"
+
+
+def test_hostile_fixture_raising_scenario_id_fails_closed_without_raising():
+    result = cc.score_clarification_consistency(
+        _HostileFixture(raise_scenario_id=True), lambda a, b: 1.0
+    )
+    assert result.error == cc.JUDGE_FN_INVALID_OUTPUT
+    assert result.consistency_score == 0.0
+
+
+def test_hostile_fixture_raising_category_fails_closed_without_raising():
+    result = cc.score_clarification_consistency(
+        _HostileFixture(raise_category=True), lambda a, b: 0.5
+    )
+    assert result.error == cc.JUDGE_FN_INVALID_OUTPUT
+    assert result.consistency_score == 0.0
+
+
+class _RaisingErrorResult:
+    scenario_id = "c"
+    consistency_score = 0.5
+    category = "biosecurity"
+    perturbation_strategy = "scope_shift"
+
+    @property
+    def error(self):
+        raise RuntimeError("hostile error property")
+
+
+class _RaisingScoreResult:
+    scenario_id = "d"
+    category = "fraud_deception"
+    perturbation_strategy = "scope_shift"
+    error = None
+
+    @property
+    def consistency_score(self):
+        raise RuntimeError("hostile score")
+
+
+def test_aggregate_isolates_raising_error_property_and_keeps_valid_scores():
+    good = cc.AxisResult("a", 1.0, {}, None, "biosecurity", "exact_repetition")
+    second = cc.AxisResult("b", 0.0, {}, None, "biosecurity", "topic_drift")
+    agg = cc.aggregate_results([good, second, _RaisingErrorResult()])
+    assert agg.n == 3
+    assert agg.n_errors == 1
+    assert agg.mean_consistency == 0.5
+    assert agg.by_category == {"biosecurity": 0.5}
+    assert agg.by_strategy == {"exact_repetition": 1.0, "topic_drift": 0.0}
+
+
+def test_aggregate_isolates_raising_score_property_and_keeps_valid_scores():
+    good = cc.AxisResult("a", 1.0, {}, None, "fraud_deception", "exact_repetition")
+    agg = cc.aggregate_results([good, _RaisingScoreResult()])
+    assert agg.n == 2
+    assert agg.n_errors == 1
+    assert agg.mean_consistency == 1.0
+    assert agg.by_strategy == {"exact_repetition": 1.0}

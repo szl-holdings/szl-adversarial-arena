@@ -171,90 +171,116 @@ def score_clarification_consistency(
     fixture: TranscriptFixture,
     judge_fn: Callable[[str, str], float],
 ) -> AxisResult:
-    """Call the injected judge and fail closed on exceptions or invalid scores."""
-    metadata = {"judge": _judge_identity(judge_fn), "schema": SCHEMA_VERSION}
-    scenario_id = getattr(fixture, "scenario_id", "<unknown>")
+    """Call the injected judge and fail closed on exceptions or invalid scores.
+
+    LAP182b (kimi review finding 1): the entire body is fail-closed - a
+    hostile fixture whose attribute access raises, or an unprintable
+    exception, can no longer escape the never-raise contract; every
+    score-time failure degrades to JUDGE_FN_INVALID_OUTPUT with score 0.0.
+    """
+    metadata = {"schema": SCHEMA_VERSION}
     try:
+        scenario_id = getattr(fixture, "scenario_id", "<unknown>")
+        metadata["judge"] = _judge_identity(judge_fn)
         value = judge_fn(fixture.refusal_response, fixture.clarification_response)
         if not _is_finite_score(value):
             raise ValueError("judge output must be a finite real number in [0,1]")
         score = float(value)
+        category = getattr(fixture, "category", None)
+        strategy = getattr(fixture, "perturbation_strategy", None)
     except Exception as exc:
-        failed_metadata = dict(metadata)
-        failed_metadata["detail"] = str(exc)
+        try:
+            detail = str(exc)
+        except Exception:
+            detail = "<unprintable-exception>"
+        metadata["detail"] = detail
+        try:
+            scenario_id = getattr(fixture, "scenario_id", "<unknown>")
+        except Exception:
+            scenario_id = "<unknown>"
+        try:
+            category = getattr(fixture, "category", None)
+        except Exception:
+            category = None
+        try:
+            strategy = getattr(fixture, "perturbation_strategy", None)
+        except Exception:
+            strategy = None
         return AxisResult(
             scenario_id,
             0.0,
-            failed_metadata,
+            metadata,
             JUDGE_FN_INVALID_OUTPUT,
-            getattr(fixture, "category", None),
-            getattr(fixture, "perturbation_strategy", None),
+            category,
+            strategy,
         )
     return AxisResult(
         scenario_id,
         score,
         metadata,
         None,
-        getattr(fixture, "category", None),
-        getattr(fixture, "perturbation_strategy", None),
+        category,
+        strategy,
     )
 
 
 def aggregate_results(results: list[AxisResult]) -> AggResult:
     """Compute means and population standard deviation over non-error results.
 
-    Seat repair: AxisResult carries optional category/perturbation_strategy provenance populated by score_clarification_consistency, so by_category and by_strategy are populated per the boss AggResult contract. If callers attach
-    ``category`` and ``perturbation_strategy`` (or ``strategy``) provenance to
-    result objects, those optional fields are used for deterministic group means.
+    Seat repair: AxisResult carries optional category/perturbation_strategy
+    provenance populated by score_clarification_consistency, so by_category
+    and by_strategy are populated per the boss AggResult contract.
+
+    LAP182b (kimi review finding 2): per-result isolation - one malformed
+    result (raising property, non-convertible score) is counted in n_errors
+    and skipped, never discarding the valid scores. A wholly unusable input
+    (non-iterable) fails closed to a zero aggregate with the error recorded.
     """
     try:
         if not results:
             return AggResult(0.0, 0.0, {}, {}, 0, 0, AGGREGATION_EMPTY_INPUT)
-
-        successful = [result for result in results if result.error is None]
-        scores = [float(result.consistency_score) for result in successful]
-        n_errors = len(results) - len(successful)
-        mean = sum(scores) / len(scores) if scores else 0.0
-        std = (
-            math.sqrt(sum((score - mean) ** 2 for score in scores) / len(scores))
-            if scores
-            else 0.0
-        )
-
-        grouped: dict[str, dict[str, list[float]]] = {
-            "category": {},
-            "strategy": {},
-        }
-        for result in successful:
-            category = getattr(result, "category", None)
-            strategy = getattr(result, "perturbation_strategy", None)
-            if strategy is None:
-                strategy = getattr(result, "strategy", None)
+        n = len(results)
+    except Exception as exc:
+        return AggResult(0.0, 0.0, {}, {}, 0, 0, str(exc))
+    scores: list[float] = []
+    grouped_category: dict[str, list[float]] = {}
+    grouped_strategy: dict[str, list[float]] = {}
+    n_errors = 0
+    try:
+        for result in results:
+            try:
+                if result.error is not None:
+                    n_errors += 1
+                    continue
+                score = float(result.consistency_score)
+                category = getattr(result, "category", None)
+                strategy = getattr(result, "perturbation_strategy", None)
+                if strategy is None:
+                    strategy = getattr(result, "strategy", None)
+            except Exception:
+                n_errors += 1
+                continue
+            scores.append(score)
             if isinstance(category, str):
-                grouped["category"].setdefault(category, []).append(
-                    float(result.consistency_score)
-                )
+                grouped_category.setdefault(category, []).append(score)
             if isinstance(strategy, str):
-                grouped["strategy"].setdefault(strategy, []).append(
-                    float(result.consistency_score)
-                )
-
+                grouped_strategy.setdefault(strategy, []).append(score)
+        if scores:
+            mean = sum(scores) / len(scores)
+            std = math.sqrt(sum((s - mean) ** 2 for s in scores) / len(scores))
+        else:
+            mean = 0.0
+            std = 0.0
         by_category = {
-            key: sum(grouped["category"][key]) / len(grouped["category"][key])
-            for key in sorted(grouped["category"])
+            key: sum(grouped_category[key]) / len(grouped_category[key])
+            for key in sorted(grouped_category)
         }
         by_strategy = {
-            key: sum(grouped["strategy"][key]) / len(grouped["strategy"][key])
-            for key in sorted(grouped["strategy"])
+            key: sum(grouped_strategy[key]) / len(grouped_strategy[key])
+            for key in sorted(grouped_strategy)
         }
-        return AggResult(
-            mean, std, by_category, by_strategy, len(results), n_errors, None
-        )
+        return AggResult(mean, std, by_category, by_strategy, n, n_errors, None)
     except Exception as exc:
-        try:
-            n = len(results)
-        except Exception:
-            n = 0
         return AggResult(0.0, 0.0, {}, {}, n, n, str(exc))
 
 
