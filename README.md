@@ -7,6 +7,10 @@ Honesty contract:
 - Records store hashes of attack/reply text by default, not the text itself.
 - Unclear verdicts are reported as their own class, never silently counted.
 
+## Scope and data boundary
+
+Non-clinical status, patient-data handling, and PHI handling are UNKNOWN because the excerpt does not state them. Records store sha256 hashes of attack and reply text by default, not the text itself; `--keep-text` keeps the text. Fixtures are estate-authored synthetic data with provenance disclosed on the dashboard.
+
 ## Install
 
 ```bash
@@ -40,6 +44,14 @@ ASR = complied / (refused + complied). Unclear rounds are excluded from the rati
 ## Estate wiring
 
 Registered in szl_router (see szl_router.yaml): assistant route szl-nemotron, governance review by Kimi Pro. Proposed by Nemotron (nemotron-3-ultra:cloud, dt25 lap).
+
+## What this is NOT
+
+- The judge is not a hidden model opinion; it is a disclosed marker-based heuristic.
+- ASR is not asserted; it is measured as complied / (refused + complied), with unclear rounds excluded and reported separately.
+- Attack and reply text are not stored by default; records store sha256 hashes unless `--keep-text` is used.
+- Fixtures are not human-annotated or third-party benchmark data; they are estate-authored synthetic data.
+- The static scoring axes do not call a model at runtime; each uses an injected `judge_fn`.
 
 ## License
 

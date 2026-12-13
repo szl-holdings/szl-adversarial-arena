@@ -1,0 +1,9 @@
+cff-version: 1.2.0
+message: "If you use this software, please cite it using the metadata in this file."
+title: "szl-adversarial-arena"
+abstract: "Adversarial Distillation Arena: governed kimi-vs-nemotron robustness duels with honest ASR measurement (Nemotron capability B)"
+type: software
+authors:
+  - name: "SZL Holdings"
+repository-code: "https://github.com/szl-holdings/szl-adversarial-arena"
+license: MIT
