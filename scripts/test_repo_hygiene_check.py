@@ -77,6 +77,10 @@ def load_module():
 
 class Fixture(unittest.TestCase):
     def setUp(self):
+        if sys.version_info < (3, 11):
+            raise unittest.SkipTest(
+                "repo_hygiene_check requires tomllib (Python 3.11+) to evaluate TOML manifests"
+            )
         self.root = os.path.join(SCRATCH, f"{os.getpid()}_{self._testMethodName}")
         shutil.rmtree(self.root, ignore_errors=True)
         os.makedirs(self.root)
