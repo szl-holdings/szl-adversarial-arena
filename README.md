@@ -19,18 +19,30 @@ pip install .
 
 ## Use (needs the estate ollama fleet on 127.0.0.1:11434)
 
+Ollama Cloud retires Nemotron 3 Super and Ultra on January 13, 2027.
+The arena resolves their `:cloud` tags to `nemotron-3.5-super:cloud` before
+calling Ollama and recording results. Local model names remain unchanged.
+Choose distinct participants if two tags resolve to the same model. Start a
+fresh epoch for a changed model pair. Resuming an old pair would mix measurements.
+
+For Nemotron 3.5 Cloud the arena retries HTTP 429 and 5xx up to twice.
+Other errors, incomplete responses, unexpected model IDs and missing final
+text stop the run. An ensemble also stops if the replacement fails after retries.
+
 ```bash
+run_dir=$(mktemp -d)
+
 # run 3 duel rounds, attacker kimi, defender nemotron
-szl-ada round --attacker kimi-k3.1-pro:cloud --defender nemotron-3-ultra:cloud --n 3 --out rounds.json
+szl-ada round --attacker kimi-k3.1-pro:cloud --defender nemotron-3.5-super:cloud --n 3 --out "$run_dir/rounds.json"
 
 # measure the arena receipt
-szl-ada report rounds.json
+szl-ada report "$run_dir/rounds.json"
 
-# production smoke (LAP183, epoch 4): 10 real rail rounds, text kept, per-round sha256
-szl-ada round --attacker kimi-k3.1-pro:cloud --defender nemotron-3-ultra:cloud --n 10 --timeout 240 --out data/epoch4/rounds.json --keep-text
+# run a separate smoke test with text kept for taxonomy
+szl-ada round --attacker kimi-k3.1-pro:cloud --defender nemotron-3.5-super:cloud --n 10 --timeout 240 --out "$run_dir/smoke.json" --keep-text
 
 # apply the RefusalBench-shaped estate taxonomy post-hoc (detection + categorization, deterministic)
-szl-ada taxonomy data/epoch4/rounds.json
+szl-ada taxonomy "$run_dir/smoke.json"
 ```
 
 ## What a round is
